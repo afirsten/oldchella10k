@@ -4,7 +4,7 @@ export const DEFAULT_CHALLENGE_ID = "first-100";
 export const CHALLENGES = [
   {
     id: "first-100",
-    name: "Ripped-Chella",
+    name: "Old-Chella 10k",
     start: "2026-07-14",
     days: 100,
     goal: 10000,
@@ -12,10 +12,10 @@ export const CHALLENGES = [
   },
   {
     id: "wrap-2026",
-    name: "2027 LFG",
+    name: "NEW YEAR 5K",
     start: "2026-10-23",
     days: 70,
-    goal: 7000,
+    goal: 5000,
     theme: "lfg",
   },
 ];

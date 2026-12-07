@@ -103,8 +103,8 @@ const crew = [
 ];
 
 /**
- * 2027 LFG (wrap-2026) ranks every crew member. Honorary stays on every
- * other challenge, including all-time, which is scored as Ripped-Chella.
+ * NEW YEAR 5K (wrap-2026) ranks every crew member. Honorary stays on every
+ * other challenge, including all-time, which is scored as Old-Chella 10k.
  */
 function honoraryApplies(challengeId) {
   const id = challengeId || (statsIgnoreWindow ? DEFAULT_CHALLENGE_ID : activeChallengeId());
@@ -347,20 +347,24 @@ let leaderboardFilterOpen = false;
 const leaderboardFilters = {
   honorary: true,
   pushups: true,
-  squats: false,
-  planks: false,
+  squats: true,
+  planks: true,
   other: false,
   trifectas: true,
   total: false,
 };
 const LEADERBOARD_COLUMN_KEYS = ["pushups", "squats", "planks", "other", "trifectas", "total"];
+const LEADERBOARD_MOBILE_COLUMNS = new Set(["pushups", "squats", "planks", "trifectas"]);
 const leaderboardDesktopMedia = window.matchMedia("(min-width: 700px)");
 let leaderboardColumnsCustomized = false;
 
+function leaderboardColumnDefault(key, showAll = leaderboardDesktopMedia.matches) {
+  return showAll || LEADERBOARD_MOBILE_COLUMNS.has(key);
+}
+
 function applyLeaderboardColumnDefaults() {
-  const showAll = leaderboardDesktopMedia.matches;
   for (const key of LEADERBOARD_COLUMN_KEYS) {
-    leaderboardFilters[key] = showAll || key === "pushups" || key === "trifectas";
+    leaderboardFilters[key] = leaderboardColumnDefault(key);
   }
 }
 
@@ -373,7 +377,7 @@ window.addEventListener("resize", () => {
   if (leaderboardColumnsCustomized) return;
   const showAll = leaderboardDesktopMedia.matches;
   const matchesDefault = LEADERBOARD_COLUMN_KEYS.every(
-    (key) => leaderboardFilters[key] === (showAll || key === "pushups" || key === "trifectas"),
+    (key) => leaderboardFilters[key] === leaderboardColumnDefault(key, showAll),
   );
   if (matchesDefault) return;
   render({ skipScroll: true });
@@ -854,29 +858,47 @@ function formatDayChartTitle(day) {
   return `Day ${n} · ${parts.join(" · ")}`;
 }
 
+const PERSON_DAY_CHART_SLOTS = 64;
+const PERSON_DAY_CHART_OPEN = 16;
+
+function pinPersonDayChart(barsEl) {
+  barsEl.scrollLeft = barsEl.scrollWidth;
+  const canScrollLeft = barsEl.scrollWidth - barsEl.clientWidth > 2 && barsEl.scrollLeft > 2;
+  barsEl.classList.toggle("can-scroll-left", canScrollLeft);
+}
+
 function renderPersonDayChart(personId, range = {}) {
   const barsEl = $("#person-day-chart-bars");
   if (!barsEl) return;
 
   const days = personChallengeDayStacks(personId, range);
-  const maxUnits = Math.max(1, ...days.map((day) => day.totalUnits));
   const todayKey = localDateValue();
+  const throughToday = days.filter((day) => day.dateKey <= todayKey);
+  const openDays = Array.from({ length: PERSON_DAY_CHART_OPEN }, () => ({
+    dateKey: "",
+    totals: { pushups: 0, squats: 0, planks: 0, other: 0 },
+    units: { pushups: 0, squats: 0, planks: 0, other: 0 },
+    totalUnits: 0,
+    isOpen: true,
+  }));
+  const columns = [...throughToday, ...openDays];
+  const maxUnits = Math.max(1, ...throughToday.map((day) => day.totalUnits));
   const chart = $("#person-day-chart");
   if (chart) {
     chart.setAttribute(
       "aria-label",
-      range.allTime ? "All-time day composition" : `Challenge day composition — ${days.length} days`,
+      range.allTime ? "All-time day composition" : "Challenge day composition",
     );
   }
 
-  barsEl.innerHTML = days
+  barsEl.innerHTML = columns
     .map((day) => {
       const isToday = day.dateKey === todayKey;
-      const isFuture = day.dateKey > todayKey;
-      const dayState = `${isToday ? " is-today" : ""}${isFuture ? " is-future" : ""}`;
-      const title = escapeHtml(formatDayChartTitle(day));
+      const isFuture = Boolean(day.isOpen);
+      const dayState = `${isToday ? " is-today" : ""}${isFuture ? " is-future is-open" : ""}`;
+      const title = day.isOpen ? "" : escapeHtml(formatDayChartTitle(day));
       if (day.totalUnits <= 0) {
-        return `<div class="personal-day-chart__col is-empty${dayState}" title="${title}"><div class="personal-day-chart__bar is-empty"></div></div>`;
+        return `<div class="personal-day-chart__col is-empty${dayState}"${title ? ` title="${title}"` : ""}><div class="personal-day-chart__bar is-empty"></div></div>`;
       }
       const heightPct = Math.max(4, (day.totalUnits / maxUnits) * 100);
       const segs = ["pushups", "squats", "planks", "other"]
@@ -889,6 +911,20 @@ function renderPersonDayChart(personId, range = {}) {
       return `<div class="personal-day-chart__col${dayState}" title="${title}"><div class="personal-day-chart__bar" style="height:${heightPct.toFixed(2)}%">${segs}</div></div>`;
     })
     .join("");
+
+  if (!barsEl.dataset.scrollBound) {
+    barsEl.dataset.scrollBound = "1";
+    barsEl.addEventListener(
+      "scroll",
+      () => {
+        const canScrollLeft = barsEl.scrollWidth - barsEl.clientWidth > 2 && barsEl.scrollLeft > 2;
+        barsEl.classList.toggle("can-scroll-left", canScrollLeft);
+      },
+      { passive: true },
+    );
+  }
+  pinPersonDayChart(barsEl);
+  requestAnimationFrame(() => pinPersonDayChart(barsEl));
 }
 
 function dayGoalProgress(dayActivities) {
@@ -1453,8 +1489,15 @@ function scrollFeedDayFilterToSelected({ smooth = false } = {}) {
   requestAnimationFrame(() => requestAnimationFrame(run));
 }
 
+function firstChallengeName() {
+  return RIPPED_CHALLENGE_DATA.challengeById("first-100")?.name || "Old-Chella 10k";
+}
+
 function activeChallengeName() {
-  return isLfgChallenge() ? "2027 LFG" : "Ripped-Chella";
+  if (isLfgChallenge()) {
+    return RIPPED_CHALLENGE_DATA.challengeById("wrap-2026")?.name || "NEW YEAR 5K";
+  }
+  return firstChallengeName();
 }
 
 function feedWindowNote() {
@@ -2098,16 +2141,18 @@ function buildRotatingFacts({ total, goal, participants, categoryTotals, paceDel
       : null,
     msLeft > 0
       ? activeChallengeId() === "wrap-2026"
-        ? `${daysUntilCheckIn} days and ${hoursLeft} hours until the Times Square ball drop. Same goals. New year.`
+        ? `${daysUntilCheckIn} days and ${hoursLeft} hours until the Times Square ball drop. Train 5 days a week, 100 push-ups a session.`
         : `${daysUntilCheckIn} days and ${hoursLeft} hours until Old-Chella check-in. The desert is patient. Your rotator cuff is not.`
       : activeChallengeId() === "wrap-2026"
-        ? "January 1 is here. 2027 LFG is live."
+        ? "January 1 is here. NEW YEAR 5K is live."
         : "Old-Chella is live. Get ripped or get roasted.",
     goal > 0
       ? `${number.format(remaining)} group reps left. That is ${number.format(Math.ceil(remaining / Math.max(participants.length, 1)))} each if everybody shows up.`
       : null,
     dailyNeeded > 0
-      ? `To finish on time: about ${number.format(dailyNeeded)} primary reps per in-bro per day.`
+      ? activeChallengeId() === "wrap-2026"
+        ? "To finish on time: 100 push-ups, 5 days a week."
+        : `To finish on time: about ${number.format(dailyNeeded)} primary reps per in-bro per day.`
       : null,
     paceDelta > 0
       ? `Crew is ${number.format(paceDelta)} ahead of pace. Do not get cute. Momentum is a gift.`
@@ -2485,7 +2530,7 @@ function ensureAllTimePage() {
     daysBlock.classList.add("is-since-start");
     daysBlock.querySelector(".activity-sessions__ticks")?.remove();
     const since = daysBlock.querySelector(".activity-sessions__of");
-    if (since) since.textContent = "days since Ripped-Chella started";
+    if (since) since.textContent = `days since ${firstChallengeName()} started`;
   }
   const podiumGrid = page.querySelector(".activity-podium__grid");
   const trifectasCol = page.querySelector("#alltime-podium-trifectas")?.closest(".activity-podium__col");
@@ -2597,7 +2642,7 @@ function renderAllTimeStats() {
     if (sinceBlock) {
       sinceBlock.setAttribute(
         "aria-label",
-        `${number.format(sinceStart)} days since Ripped-Chella started`,
+        `${number.format(sinceStart)} days since ${firstChallengeName()} started`,
       );
     }
   } finally {
@@ -3579,19 +3624,7 @@ function activeChallengeId() {
   } catch {
     /* ignore */
   }
-  // No saved choice. Stay on Ripped-Chella until the user presses Enter.
-  return DEFAULT_CHALLENGE_ID;
-}
-
-/** Returning visitors never picked a challenge. Lock them to Ripped-Chella. */
-function pinExistingVisitorToRippedChella() {
-  try {
-    if (localStorage.getItem(ACTIVE_CHALLENGE_KEY)) return;
-    if (!isCookiedVisitor()) return;
-    localStorage.setItem(ACTIVE_CHALLENGE_KEY, DEFAULT_CHALLENGE_ID);
-  } catch {
-    /* ignore */
-  }
+  return "wrap-2026";
 }
 
 function activeSpotlightDate() {
@@ -3604,34 +3637,52 @@ function isLfgChallenge() {
 
 function challengeHomeDescription(lfg = isLfgChallenge()) {
   return lfg
-    ? "Kick off 2027 in shape. Workout till the Times Square ball drops."
+    ? "5 days a week. 100 push-ups a session, until the Times Square ball drops."
     : "Getting fit for the Old-Chella";
 }
 
 function syncChallengeChrome() {
   const lfg = isLfgChallenge();
-  const name = lfg ? "2027 LFG" : "Ripped-Chella";
+  const name = activeChallengeName();
   document.title = name;
   const homeLink = $("#ripped-home-link");
   if (homeLink) homeLink.setAttribute("aria-label", `${name} home`);
   const wordBase = document.querySelector(".ripped-wordmark .wordmark-base");
   const wordAccent = document.querySelector(".ripped-wordmark .wordmark-accent");
-  if (wordBase) wordBase.textContent = lfg ? "2027" : "RIPPED-";
-  if (wordAccent) wordAccent.textContent = lfg ? "LFG" : "CHELLA";
+  if (wordBase) wordBase.textContent = lfg ? "NEW YEAR" : "Old-Chella";
+  if (wordAccent) wordAccent.textContent = lfg ? "5K" : "10k";
   const logoTop = document.querySelector("#hero-logo .logo-top");
   const logoChella = document.querySelector("#hero-logo .logo-chella");
-  if (logoTop) logoTop.textContent = lfg ? "2027" : "Ripped-";
-  if (logoChella) logoChella.textContent = lfg ? "LFG" : "Chella";
+  const logoMark = document.querySelector("#hero-logo .logo-mark");
+  if (logoTop) logoTop.textContent = lfg ? "NEW YEAR" : "Old-Chella";
+  if (logoChella) logoChella.textContent = lfg ? "" : "10k";
+  if (logoMark) logoMark.textContent = lfg ? "5K" : "";
   const heroCopy = document.querySelector("#home-hero .hero-copy");
   if (heroCopy) heroCopy.textContent = challengeHomeDescription(lfg);
   const rulesHeading = $("#rules-heading");
   if (rulesHeading) {
     rulesHeading.textContent = "Challenge Details";
   }
+  const rulesDailyHeading = $("#rules-daily-heading");
+  if (rulesDailyHeading) rulesDailyHeading.textContent = lfg ? "WEEKLY GOALS" : "DAILY GOALS";
+  const rulesDaily = $("#rules-daily");
+  if (rulesDaily) rulesDaily.setAttribute("aria-label", lfg ? "Weekly goals" : "Daily goals");
+  const rulesPushups = $("#rules-pushups");
+  if (rulesPushups) rulesPushups.textContent = lfg ? "500" : "100";
+  const rulesSquats = $("#rules-squats");
+  if (rulesSquats) rulesSquats.textContent = lfg ? "500" : "100";
+  const rulesPlanks = $("#rules-planks");
+  if (rulesPlanks) rulesPlanks.textContent = lfg ? "20 min" : "4 × 1min";
+  const injuryTip = $("#injury-input-tip");
+  if (injuryTip) {
+    injuryTip.textContent = lfg
+      ? "Credits toward the 5,000: 100% misc workout → 100 reps, 100 misc rep → 100, or 30 min → 100."
+      : "Credits toward the 10k: 100% misc workout → 100 reps, 100 misc rep → 100, or 30 min → 100.";
+  }
   const rulesCopy = $("#rules-copy");
   if (rulesCopy) {
     rulesCopy.textContent = lfg
-      ? "Each day, clear all 3 goals. Push-ups count toward 7,000 across the 10 weeks. Nursing an injury? Log under Other (Misc Workout %, Misc Rep, or Misc Timed) and flip Injury Input — 100% misc workout, 100 misc rep, or 30 min each credit 100 push-ups."
+      ? "Train 5 days a week. Each session, clear all 3 goals. 100 push-ups, 5 days a week, for 10 weeks is 5,000. Nursing an injury? Log under Other (Misc Workout %, Misc Rep, or Misc Timed) and flip Injury Input — 100% misc workout, 100 misc rep, or 30 min each credit 100 push-ups."
       : "Each day, clear all 3 goals. Push-ups are what really count towards the 10k. Nursing an injury? Log under Other (Misc Workout %, Misc Rep, or Misc Timed) and flip Injury Input — 100% misc workout, 100 misc rep, or 30 min each credit 100 push-ups.";
   }
   const menuLabel = $("#menu-challenge-label");
@@ -3643,7 +3694,7 @@ function syncChallengeChrome() {
   const leaderboardEyebrow = $("#leaderboard-eyebrow");
   if (leaderboardEyebrow) leaderboardEyebrow.textContent = name;
   const podiumLabel = document.querySelector(".crew-podium__label");
-  if (podiumLabel) podiumLabel.textContent = lfg ? "2027 LFG Podium" : "Ripped-Chella Podium";
+  if (podiumLabel) podiumLabel.textContent = `${name} Podium`;
   const completeEyebrow = document.querySelector("#goal-complete .goal-complete__eyebrow");
   const completeCopy = document.querySelector("#goal-complete .goal-complete__copy");
   if (completeEyebrow) completeEyebrow.textContent = name;
@@ -4442,11 +4493,10 @@ function challengeCatalog() {
   const copy = {
     "first-100": {
       summary: "10k push-ups each, before Old-Chella.",
-      action: "Enter Ripped-Chella",
+      action: "Enter Old-Chella 10k",
     },
     "wrap-2026": {
-      summary: "Opens Oct 23 and runs until the Times Square ball drops.",
-      action: "Enter 2027 LFG",
+      summary: "5 days a week from Oct 23 until the Times Square ball drops. 100 push-ups a session, 5,000 total.",
     },
   };
   return [
@@ -4458,7 +4508,7 @@ function challengeCatalog() {
       end: RIPPED_CHALLENGE_DATA.challengeEndKey(challenge),
       summary: copy[challenge.id]?.summary || "",
       href: "#/",
-      action: copy[challenge.id]?.action || "",
+      action: copy[challenge.id]?.action || `Enter ${challenge.name}`,
       theme: challenge.theme || "ripped",
     })),
     {
@@ -4647,7 +4697,7 @@ function syncPersonScopeToggle() {
   });
 }
 
-/** Card numbers for the active challenge, or every rep since Ripped-Chella started. */
+/** Card numbers for the active challenge, or every rep since Old-Chella 10k started. */
 function personCardModel(personId, scope) {
   const spec = personScopeSpec(scope);
   const savedIgnore = statsIgnoreWindow;
@@ -5107,7 +5157,7 @@ function renderPersonPage({ skipScroll = false } = {}) {
   const viewedStatus = scopeSpec.allTime
     ? personStats.status
     : personStatus(person.id, scopeSpec.id);
-  const challengeName = RIPPED_CHALLENGE_DATA.challengeById(scopeSpec.id)?.name || "Ripped-Chella";
+  const challengeName = RIPPED_CHALLENGE_DATA.challengeById(scopeSpec.id)?.name || firstChallengeName();
   const participationCopy = $("#participation-copy");
   if (participationCopy && !scopeSpec.allTime) {
     participationCopy.textContent = `Choose whether you’re participating in the ${challengeName} challenge.`;
@@ -6425,7 +6475,7 @@ function openLogDialog(personId, options = {}) {
   $("#activity-date-input").value = activityDate;
   syncWorkoutDateToggle();
   const challengeName =
-    currentLoggingChallenge()?.name || "Ripped-Chella";
+    currentLoggingChallenge()?.name || firstChallengeName();
   $("#log-dialog-title").textContent = activity ? "+ Edit reps" : `+ ${challengeName} Reps`;
 
   const isWeight = activity && activityExercise(activity) === "weight";
@@ -8674,7 +8724,7 @@ function syncResultsVeil() {
   const mode = resultsVeilDismissed ? "" : resultsVeilMode();
   veil.hidden = mode === "";
   const lead = $("#results-veil-lead");
-  if (lead) lead.textContent = mode === "lfg" ? "2027 LFG live in" : "Results live in";
+  if (lead) lead.textContent = mode === "lfg" ? `${activeChallengeName()} live in` : "Results live in";
   const copy = $("#results-veil-copy");
   if (copy) copy.textContent = challengeHomeDescription();
   const awards = $("#awards-page");
@@ -8704,12 +8754,23 @@ function tickOldchellaCountdown() {
   const navDaysCount = $("#nav-days-left-count");
   const navDaysLabel = $("#nav-days-left-label");
   const navDays = $("#nav-days-left");
-  if (navDaysCount) navDaysCount.textContent = String(daysToGo);
-  if (navDaysLabel) navDaysLabel.textContent = daysToGo === 1 ? "day to go" : "days to go";
+  const challengeComplete = daysToGo === 0;
+  if (navDaysCount) {
+    navDaysCount.textContent = String(daysToGo);
+    navDaysCount.hidden = challengeComplete;
+  }
+  if (navDaysLabel) {
+    navDaysLabel.textContent = challengeComplete
+      ? "Complete"
+      : daysToGo === 1
+        ? "day to go"
+        : "days to go";
+  }
   if (navDays) {
+    navDays.classList.toggle("is-complete", challengeComplete);
     navDays.setAttribute(
       "aria-label",
-      `${daysToGo} ${daysToGo === 1 ? "day" : "days"} to go`,
+      challengeComplete ? "Complete" : `${daysToGo} ${daysToGo === 1 ? "day" : "days"} to go`,
     );
   }
   const goalDays = $("#goal-days-value");
@@ -8768,7 +8829,7 @@ function tickOldchellaCountdown() {
     resultsSecs.textContent = String(veilSecCount).padStart(2, "0");
     const resultsClock = $("#results-veil .activity-days-countdown__clock");
     if (resultsClock) {
-      const veilLead = veilMode === "lfg" ? "2027 LFG live in" : "Results live in";
+      const veilLead = veilMode === "lfg" ? `${activeChallengeName()} live in` : "Results live in";
       resultsClock.setAttribute(
         "aria-label",
         `${veilLead} ${veilDayCount} days, ${veilHourCount} hours, ${veilMinCount} minutes, ${veilSecCount} seconds`,
@@ -9119,8 +9180,7 @@ function initRulesCollapse() {
 }
 
 updateExerciseFields();
-pinExistingVisitorToRippedChella();
-applyActiveChallenge(activeChallengeId());
+applyActiveChallenge("wrap-2026", { persist: true });
 initThemeToggle();
 initRulesCollapse();
 render();
